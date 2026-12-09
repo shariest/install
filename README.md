@@ -1,0 +1,68 @@
+# install
+
+macOS를 초기화한 뒤 개발 환경과 사용하던 설정을 다시 갖추는 스크립트 모음입니다.
+
+- `install.sh`: 개발 도구 설치, 덮개를 닫아도 잠들지 않게 하는 전원 설정
+- `settings.sh`: 이전 맥에서 쓰던 키보드 단축키·입력·스크린샷·Dock·Finder 설정 옮기기
+
+## 바로 실행
+
+터미널에서 아래 명령을 붙여 넣으면 됩니다.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shariest/install/main/install.sh | bash
+```
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/shariest/install/main/settings.sh | bash
+```
+
+항목마다 `[Y/n]`으로 묻습니다.
+
+- Enter 또는 `y`: 진행
+- `n`, `no`, ESC: 건너뛰고 다음 항목
+
+한글 입력 상태에서 누른 `ㅛ`·`ㅜ`도 받습니다. 끝나면 완료·건너뜀·실패 목록을 보여 주고, 다시 실행해도 됩니다.
+
+## install.sh
+
+| # | 항목 | 설치 방법 |
+|---|---|---|
+| 1 | Homebrew (Xcode Command Line Tools 포함) | 공식 설치 스크립트 |
+| 2 | git | Homebrew (설치 전 자동 업데이트를 꺼서 빠르게) |
+| 3 | nvm | GitHub 최신 릴리스 |
+| 4 | Node.js | `nvm install node` (최신 버전) |
+| 5 | Claude Code CLI | npm 전역 설치 |
+| 6 | Codex CLI | npm 전역 설치 |
+| 7 | GitHub CLI | 공식 `.pkg` |
+| 8 | uv | 공식 설치 스크립트 |
+| 9 | SDKMAN | 공식 설치 스크립트 |
+| 10 | JDK 최신 LTS | SDKMAN으로 Temurin 설치 |
+| 11 | Docker CLI + docker compose | 공식 바이너리 (엔진 없음) |
+| 12 | 덮개를 닫아도 잠들지 않게 | `pmset disablesleep` |
+
+- **5·6번:** `~/.nvm/default-packages`에 등록하므로, 나중에 nvm으로 Node를 올려도 같이 설치됩니다.
+- **10번:** 실행하는 시점의 최신 LTS 버전을 찾아서 설치합니다.
+- **11번:** CLI만 설치합니다. 컨테이너는 `docker context`로 원격 서버의 Docker에서 실행합니다.
+- **12번:** 전원 연결 여부와 상관없이 잠들지 않습니다. 배터리 상태로 덮어 가방에 넣어도 켜져 있습니다. 되돌리려면 `sudo pmset -a disablesleep 0`을 실행합니다.
+- **설치 후 직접 할 일:** `gh auth login`, `claude`·`codex` 첫 실행 때 로그인, 새 터미널 열기
+
+## settings.sh
+
+이전 맥(macOS 27)에서 읽은 값을 그대로 넣습니다.
+
+| 분류 | 내용 |
+|---|---|
+| 단축키 | 한영 전환 `⇧Space`, 선택 영역 캡처 `⌃⌥⇧V`·`⌃⌥⇧C`, 캡처 옵션 `⌃⌥⇧X`, Spotlight `⌥Space`, Mission Control·Space 이동 `⌘`+방향키, 데스크탑 보기 `⌘D`, 꺼 둔 단축키 |
+| 키보드 | 키 반복 가장 빠르게, F1·F2 등을 표준 기능 키로, 🌐 키로 이모티콘 및 기호 보기 |
+| 텍스트 입력 | 자동 대문자·마침표·맞춤법 수정 끔 |
+| 스크린샷 | 다운로드 폴더에 파일로 저장 |
+| Dock | 자동 숨김 끔, 핫 코너(왼쪽 위 `⌃⌥⇧`+모서리 = 디스플레이 잠자기) |
+| Finder | 모든 확장자 보기, 숨김 파일 보기, 목록 보기, 추가된 날짜로 그룹 |
+
+단축키·스크린샷·Dock·Finder 설정은 바로 반영됩니다. 키보드 항목은 로그아웃 후 반영됩니다.
+
+## 요구 사항
+
+- macOS (Apple Silicon, Intel)
+- 일부 항목은 관리자 암호를 묻습니다.
