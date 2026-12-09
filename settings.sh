@@ -1,11 +1,11 @@
 #!/bin/bash
 #
-# 이전 맥에서 바꿔 둔 키보드 단축키·키보드 입력·스크린샷·Dock·Finder 설정을 새 맥에 그대로 옮긴다.
+# 이전 맥에서 바꿔 둔 키보드 단축키·키보드 입력·스크린샷·Dock·메뉴 막대·Finder 설정을 새 맥에 그대로 옮긴다.
 # 값은 2026-12-09 에 이전 맥(macOS 27)에서 읽어 옮겨 적은 것이다.
 #
 # 사용법: bash settings.sh
 # 처음에 체크박스 목록에서 적용할 항목을 고른다(처음엔 모두 선택). ↑↓ 이동, Space 선택/해제, a 전체, Enter 실행.
-# 단축키·스크린샷·Dock·Finder 는 바로 반영되고, 키 반복 속도·fn 키·🌐 키는 로그아웃 후 반영된다.
+# 단축키·스크린샷·Dock·메뉴 막대·Finder 는 바로 반영되고, 키 반복 속도·fn 키·🌐 키는 로그아웃 후 반영된다.
 
 # ── 항목 고르기·실행·결과 요약 ──
 # 체크박스 목록에서 실행할 항목을 한 번에 고른 뒤, 고른 항목을 묻지 않고 차례로 실행하고 결과를 요약한다.
@@ -162,6 +162,7 @@ disable_hotkey() {
 has_hotkey_changes=false
 has_screenshot_changes=false
 has_dock_changes=false
+has_control_center_changes=false
 has_finder_changes=false
 
 apply_input_source_hotkeys() {
@@ -283,6 +284,12 @@ apply_hot_corners() {
   defaults write com.apple.dock wvous-br-modifier -int 0
 }
 
+# 시스템 설정 → 메뉴 막대 → 배터리 → 퍼센트 보기. 기기별(-currentHost) 설정이라 맥마다 따로 저장된다.
+apply_battery_percentage() {
+  has_control_center_changes=true
+  defaults -currentHost write com.apple.controlcenter BatteryShowPercentage -bool true
+}
+
 apply_finder_show_extensions() {
   has_finder_changes=true
   defaults write -g AppleShowAllExtensions -bool true
@@ -317,6 +324,7 @@ steps=(
   "스크린샷을 다운로드 폴더에 파일로 저장하도록 설정|apply_screenshot_saving"
   "Dock 자동 숨김 끔(지연 5초 값 포함) 설정|apply_dock_autohide"
   "핫 코너(왼쪽 위 ⌃⌥⇧+디스플레이 잠자기, 오른쪽 아래 끔) 설정|apply_hot_corners"
+  "메뉴 막대 배터리 잔량을 %로 보기 설정|apply_battery_percentage"
   "Finder 모든 파일 확장자 보기 설정|apply_finder_show_extensions"
   "Finder 숨김 파일 보기 설정|apply_finder_show_hidden_files"
   "Finder 기본 보기를 목록으로 설정|apply_finder_list_view"
@@ -327,7 +335,7 @@ main() {
   run_steps "${steps[@]}"
   local steps_result=$?
 
-  # 단축키는 로그아웃 없이 바로 반영되게 하고, 스크린샷·Dock·Finder 는 다시 띄워 설정을 읽게 한다.
+  # 단축키는 로그아웃 없이 바로 반영되게 하고, 스크린샷·Dock·제어 센터·Finder 는 다시 띄워 설정을 읽게 한다.
   if [ "$has_hotkey_changes" = true ]; then
     /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u
   fi
@@ -336,6 +344,10 @@ main() {
   fi
   if [ "$has_dock_changes" = true ]; then
     killall Dock
+  fi
+  # 제어 센터는 종료되면 launchd 가 다시 띄운다(KeepAlive). 다시 뜰 때 설정을 읽는다.
+  if [ "$has_control_center_changes" = true ]; then
+    killall ControlCenter
   fi
   if [ "$has_finder_changes" = true ]; then
     killall Finder
