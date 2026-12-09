@@ -3,46 +3,16 @@
 # macOS 초기 개발 환경 설치
 #
 # 사용법: bash install.sh
-# 항목마다 [Y/n]으로 묻는다. Enter 또는 y = 설치, n / no / ESC = 건너뛰고 다음 항목.
+# 처음에 체크박스 목록에서 실행할 항목을 고른다(처음엔 모두 선택). ↑↓ 이동, Space 선택/해제, a 전체, Enter 실행.
+# 고른 뒤에는 묻지 않고 끝까지 실행한다. 관리자 암호만 처음 필요할 때 한 번 묻는다.
 # 다시 돌려도 된다. Homebrew·SDKMAN은 이미 있으면 건너뛰고, 나머지는 최신 버전으로 덮어쓴다.
 
-# ── 질문 받기·결과 요약 ──
-# 항목마다 [Y/n]으로 묻고 실행한 뒤 결과를 요약한다. settings.sh 에도 같은 코드가 있으니 고칠 때 둘 다 고친다.
+# ── 항목 고르기·실행·결과 요약 ──
+# 체크박스 목록에서 실행할 항목을 한 번에 고른 뒤, 고른 항목을 묻지 않고 차례로 실행하고 결과를 요약한다.
+# settings.sh 에도 같은 코드가 있으니 고칠 때 둘 다 고친다.
 
 print_error() {
   printf '  \033[31m✗ %s\033[0m\n' "$1" >&2
-}
-
-# 한 글자씩 읽는다. ESC는 Enter 없이 바로 끝내야 해서 줄 단위 read를 쓰지 않는다.
-# 백스페이스는 입력을 비우고 질문을 다시 그린다(한글은 글자 폭이 달라 한 글자 지우기가 어긋난다).
-read_answer() {
-  local question="$1" character
-  answer_text=""
-  while true; do
-    IFS= read -rsn1 character < /dev/tty || { print_error "터미널 입력을 읽을 수 없습니다."; exit 1; }
-    case "$character" in
-      "")            echo; return ;;
-      $'\e')         answer_text=$'\e'; echo "ESC"; return ;;
-      $'\177'|$'\b') answer_text=""; printf '\r\033[K%s [Y/n] ' "$question" ;;
-      *)             answer_text="$answer_text$character"; printf '%s' "$character" ;;
-    esac
-  done
-}
-
-# 진행하면 0, 건너뛰면 1.
-ask() {
-  local question="$1"
-  # 앞 항목을 실행하는 동안 미리 눌러 둔 Enter가 이 질문의 "예"로 먹히지 않게 입력 버퍼를 비운다.
-  /usr/bin/perl -MPOSIX -e 'POSIX::tcflush(0, POSIX::TCIFLUSH())' < /dev/tty 2>/dev/null
-  while true; do
-    printf '\n\033[1m%s\033[0m [Y/n] ' "$question"
-    read_answer "$question"
-    case "$answer_text" in
-      ""|[yY]|[yY][eE][sS]|ㅛ|ㅛㄷㄴ) return 0 ;;
-      [nN]|[nN][oO]|ㅜ|ㅜㅐ|$'\e')   return 1 ;;
-    esac
-    echo "  y 또는 n 으로 답해 주세요."
-  done
 }
 
 print_group() {
@@ -53,33 +23,111 @@ print_group() {
   printf '  - %s\n' "$@"
 }
 
-# 인자: "라벨|함수" 목록. 질문은 "[번호/전체] <라벨>할까요?" 로 만든다.
+set_all_selected() {
+  local index
+  for ((index = 0; index < ${#is_selected[@]}; index++)); do
+    is_selected[index]=$1
+  done
+}
+
+# 대체 화면(vim·less 처럼 원래 화면을 가리는 화면)에 매번 처음부터 다시 그린다. 긴 줄이 접혀도 어긋나지 않는다.
+draw_checklist() {
+  local index mark
+  printf '\033[H\033[J'
+  printf '\033[1m실행할 항목을 고르세요\033[0m\n'
+  printf '↑↓ 이동   Space 선택/해제   a 전체 선택/해제   Enter 실행   q·ESC 종료\n\n'
+  for ((index = 0; index < ${#checklist_labels[@]}; index++)); do
+    mark="[ ]"
+    [ "${is_selected[index]}" = 1 ] && mark="[x]"
+    if [ "$index" -eq "$cursor_index" ]; then
+      printf '\033[7m> %s %2d. %s\033[0m\n' "$mark" $((index + 1)) "${checklist_labels[index]}"
+    else
+      printf '  %s %2d. %s\n' "$mark" $((index + 1)) "${checklist_labels[index]}"
+    fi
+  done
+}
+
+leave_checklist_screen() {
+  printf '\033[?25h\033[?1049l'
+  stty echo icanon < /dev/tty 2>/dev/null
+}
+
+# 인자: "라벨|함수" 목록. 처음엔 모두 선택돼 있다. 고른 결과는 is_selected 배열(1 = 선택)에 남는다.
+select_steps() {
+  local step key rest total=$#
+  checklist_labels=()
+  is_selected=()
+  cursor_index=0
+  for step in "$@"; do
+    checklist_labels+=("${step%%|*}")
+    is_selected+=(1)
+  done
+
+  # 고르는 중 Ctrl+C로 끝나도 원래 화면·커서·터미널 echo를 되돌린다(bash 3.2는 read -s 가 꺼 둔 echo를 되돌리지 않는다).
+  trap 'leave_checklist_screen; exit 130' INT
+  printf '\033[?1049h\033[?25l'
+  while true; do
+    draw_checklist
+    if ! IFS= read -rsn1 key < /dev/tty; then
+      leave_checklist_screen
+      print_error "터미널 입력을 읽을 수 없습니다."
+      exit 1
+    fi
+    # 방향키는 ESC [ A 처럼 3바이트로 온다. ESC만 누르면 1초 기다린 뒤 종료로 본다.
+    # bash 3.2 의 read -n 은 바이트 단위라, 한글 입력 상태의 ㅁ·ㅂ(3바이트)은 나머지 2바이트를 더 읽는다.
+    case "$key" in
+      $'\e')   IFS= read -rsn2 -t 1 rest < /dev/tty; key="$key$rest" ;;
+      $'\xe3') IFS= read -rsn2 rest < /dev/tty; key="$key$rest" ;;
+    esac
+    case "$key" in
+      $'\e[A'|$'\eOA') cursor_index=$(( (cursor_index + total - 1) % total )) ;;
+      $'\e[B'|$'\eOB') cursor_index=$(( (cursor_index + 1) % total )) ;;
+      " ")             is_selected[cursor_index]=$(( 1 - is_selected[cursor_index] )) ;;
+      a|ㅁ)
+        case " ${is_selected[*]} " in
+          *" 0 "*) set_all_selected 1 ;;
+          *)       set_all_selected 0 ;;
+        esac ;;
+      q|ㅂ|$'\e')      set_all_selected 0; break ;;
+      "")              break ;;
+    esac
+  done
+  leave_checklist_screen
+  trap - INT
+}
+
+# 인자: "라벨|함수" 목록. 먼저 실행할 항목을 모두 고르고, 고른 항목은 묻지 않고 차례로 실행한다.
 # 실패한 항목이 하나라도 있으면 1을 돌려준다.
 run_steps() {
-  local total=$# index=0 step label function_name
+  local index=0 run_number=0 selected_count=0 step label function_name
   local completed_labels=() skipped_labels=() failed_labels=()
 
-  # 질문 중 Ctrl+C로 끝나면 bash 3.2는 read -s 가 꺼 둔 터미널 echo를 되돌리지 않는다.
-  trap 'stty echo icanon < /dev/tty 2>/dev/null; echo; exit 130' INT
+  select_steps "$@"
+  for step in "${is_selected[@]}"; do
+    [ "$step" = 1 ] && selected_count=$((selected_count + 1))
+  done
+  if [ "$selected_count" -eq 0 ]; then
+    echo "고른 항목이 없어 아무것도 실행하지 않았습니다."
+    exit 0
+  fi
 
   for step in "$@"; do
-    index=$((index + 1))
     label="${step%%|*}"
     function_name="${step##*|}"
-
-    if ! ask "[$index/$total] ${label}할까요?"; then
-      echo "  → 건너뜀"
-      skipped_labels+=("$label")
-      continue
-    fi
-
-    if "$function_name"; then
-      printf '  \033[32m✓ %s 완료\033[0m\n' "$label"
-      completed_labels+=("$label")
+    if [ "${is_selected[index]}" = 1 ]; then
+      run_number=$((run_number + 1))
+      printf '\n\033[1m[%d/%d] %s\033[0m\n' "$run_number" "$selected_count" "$label"
+      if "$function_name"; then
+        printf '  \033[32m✓ %s 완료\033[0m\n' "$label"
+        completed_labels+=("$label")
+      else
+        print_error "$label 실패"
+        failed_labels+=("$label")
+      fi
     else
-      print_error "$label 실패"
-      failed_labels+=("$label")
+      skipped_labels+=("$label")
     fi
+    index=$((index + 1))
   done
 
   echo
@@ -104,6 +152,19 @@ run_remote_script() {
   local url="$1" interpreter="${2:-/bin/bash}" script
   script="$(curl -fsSL "$url")" || { print_error "다운로드 실패: $url"; return 1; }
   "$interpreter" -c "$script" < /dev/tty
+}
+
+# 처음 sudo 가 필요할 때 한 번만 암호를 묻는다. sudo 인증은 5분이면 풀리므로 스크립트가 끝날 때까지 1분마다 연장한다.
+ensure_admin_password() {
+  [ "$has_admin_session" = true ] && return 0
+  echo "  관리자 암호가 필요합니다. (이번 실행에서 한 번만 묻습니다)"
+  sudo -v || return 1
+  has_admin_session=true
+  # 입출력을 끊어 둔다. 물려받으면 bash install.sh | tee 처럼 파이프로 받을 때 끝난 뒤에도 최대 1분 기다린다.
+  while kill -0 "$$" 2>/dev/null; do
+    sudo -n -v
+    sleep 60
+  done < /dev/null > /dev/null 2>&1 &
 }
 
 # releases/latest 리다이렉트로 최신 태그를 얻는다. GitHub API 호출 제한을 피하려고 API를 쓰지 않는다.
@@ -202,7 +263,9 @@ install_homebrew() {
     echo "  이미 설치됨: $(brew --prefix)"
     return 0
   fi
-  run_remote_script "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" || return 1
+  ensure_admin_password || return 1
+  # NONINTERACTIVE=1: "Press RETURN" 확인 없이 설치한다. 대신 sudo 인증이 미리 돼 있어야 한다.
+  NONINTERACTIVE=1 run_remote_script "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" || return 1
   load_homebrew_environment
 }
 
@@ -256,7 +319,7 @@ install_github_cli() {
   package_file="$(mktemp -d)/gh.pkg"
   echo "  gh $tag 내려받는 중"
   curl -fsSL -o "$package_file" "https://github.com/cli/cli/releases/download/$tag/gh_${tag#v}_macOS_universal.pkg" || return 1
-  echo "  pkg 설치에 관리자 암호가 필요합니다."
+  ensure_admin_password || return 1
   sudo installer -pkg "$package_file" -target / || return 1
   rm -f "$package_file"
   hash -r
@@ -279,7 +342,9 @@ install_sdkman() {
     return 0
   fi
   # rcupdate=false: 셸 시작 파일을 고치는 부분이 빠진 설치 스크립트를 받는다.
-  run_remote_script "https://get.sdkman.io?rcupdate=false" || return 1
+  # 설치 스크립트는 bash 로 실행되면 Bash 4 이상을 요구한다(macOS 기본 bash 는 3.2). zsh 로 실행하면 그 검사가 없다.
+  # 설치된 sdk 명령은 bash 3.2 에서도 동작한다.
+  run_remote_script "https://get.sdkman.io?rcupdate=false" /bin/zsh || return 1
   load_sdkman
 }
 
@@ -327,7 +392,7 @@ install_docker_cli() {
   tar -xzf "$work_directory/docker.tgz" -C "$work_directory" || return 1
   curl -fsSL -o "$work_directory/docker-compose" "https://github.com/docker/compose/releases/download/$compose_tag/docker-compose-darwin-$architecture" || return 1
   # /usr/local/bin 은 macOS 기본 PATH(/etc/paths)에 있어서 셸 설정을 건드리지 않아도 된다. 새 Apple Silicon 맥에는 폴더가 없을 수 있다.
-  echo "  /usr/local/bin 에 넣으려면 관리자 암호가 필요합니다."
+  ensure_admin_password || return 1
   sudo mkdir -p /usr/local/bin || return 1
   sudo install -m 755 "$work_directory/docker/docker" /usr/local/bin/docker || return 1
   # docker CLI가 기본으로 찾는 사용자 플러그인 폴더
@@ -343,7 +408,7 @@ install_docker_cli() {
 #   tcpkeepalive 1 : 잠든 동안에도 TCP 연결을 유지한다. (pmset 설명서엔 없고 pmset -g 에만 보이는 설정)
 #   -c sleep 0     : 전원 어댑터에 연결돼 있으면 시스템이 스스로 잠들지 않는다. 배터리일 때는 그대로.
 configure_power_settings() {
-  echo "  설정 변경에 관리자 암호가 필요합니다."
+  ensure_admin_password || return 1
   sudo pmset -a standby 0 || return 1
   sudo pmset -a tcpkeepalive 1 || return 1
   sudo pmset -c sleep 0 || return 1
@@ -359,12 +424,12 @@ configure_power_settings() {
 # 덮개를 닫아도 시스템이 잠들지 않아 네트워크가 유지된다. 전원 종류를 가리지 않는 시스템 전체 설정이라
 # 배터리 상태로 덮어 가방에 넣어도 켜진 채로 있다. 되돌리기: sudo pmset -a disablesleep 0
 configure_keep_awake_on_lid_close() {
-  echo "  설정 변경에 관리자 암호가 필요합니다."
+  ensure_admin_password || return 1
   sudo pmset -a disablesleep 1 || return 1
   pmset -g | grep -q 'SleepDisabled[[:space:]]*1'
 }
 
-# "라벨|함수". 질문은 "<라벨>할까요?" 로 만든다.
+# "라벨|함수". 목록에 보이는 순서대로 실행한다.
 # SDKMAN은 ~/.zshrc 맨 끝에 있어야 해서 셸 설정을 건드리는 항목 중 마지막에 둔다.
 steps=(
   "Homebrew (Xcode Command Line Tools 포함) 설치|install_homebrew"

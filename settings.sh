@@ -4,46 +4,15 @@
 # 값은 2026-12-09 에 이전 맥(macOS 27)에서 읽어 옮겨 적은 것이다.
 #
 # 사용법: bash settings.sh
-# 항목마다 [Y/n]으로 묻는다. Enter 또는 y = 적용, n / no / ESC = 건너뛰고 다음 항목.
+# 처음에 체크박스 목록에서 적용할 항목을 고른다(처음엔 모두 선택). ↑↓ 이동, Space 선택/해제, a 전체, Enter 실행.
 # 단축키·스크린샷·Dock·Finder 는 바로 반영되고, 키 반복 속도·fn 키·🌐 키는 로그아웃 후 반영된다.
 
-# ── 질문 받기·결과 요약 ──
-# 항목마다 [Y/n]으로 묻고 실행한 뒤 결과를 요약한다. install.sh 에도 같은 코드가 있으니 고칠 때 둘 다 고친다.
+# ── 항목 고르기·실행·결과 요약 ──
+# 체크박스 목록에서 실행할 항목을 한 번에 고른 뒤, 고른 항목을 묻지 않고 차례로 실행하고 결과를 요약한다.
+# install.sh 에도 같은 코드가 있으니 고칠 때 둘 다 고친다.
 
 print_error() {
   printf '  \033[31m✗ %s\033[0m\n' "$1" >&2
-}
-
-# 한 글자씩 읽는다. ESC는 Enter 없이 바로 끝내야 해서 줄 단위 read를 쓰지 않는다.
-# 백스페이스는 입력을 비우고 질문을 다시 그린다(한글은 글자 폭이 달라 한 글자 지우기가 어긋난다).
-read_answer() {
-  local question="$1" character
-  answer_text=""
-  while true; do
-    IFS= read -rsn1 character < /dev/tty || { print_error "터미널 입력을 읽을 수 없습니다."; exit 1; }
-    case "$character" in
-      "")            echo; return ;;
-      $'\e')         answer_text=$'\e'; echo "ESC"; return ;;
-      $'\177'|$'\b') answer_text=""; printf '\r\033[K%s [Y/n] ' "$question" ;;
-      *)             answer_text="$answer_text$character"; printf '%s' "$character" ;;
-    esac
-  done
-}
-
-# 진행하면 0, 건너뛰면 1.
-ask() {
-  local question="$1"
-  # 앞 항목을 실행하는 동안 미리 눌러 둔 Enter가 이 질문의 "예"로 먹히지 않게 입력 버퍼를 비운다.
-  /usr/bin/perl -MPOSIX -e 'POSIX::tcflush(0, POSIX::TCIFLUSH())' < /dev/tty 2>/dev/null
-  while true; do
-    printf '\n\033[1m%s\033[0m [Y/n] ' "$question"
-    read_answer "$question"
-    case "$answer_text" in
-      ""|[yY]|[yY][eE][sS]|ㅛ|ㅛㄷㄴ) return 0 ;;
-      [nN]|[nN][oO]|ㅜ|ㅜㅐ|$'\e')   return 1 ;;
-    esac
-    echo "  y 또는 n 으로 답해 주세요."
-  done
 }
 
 print_group() {
@@ -54,33 +23,111 @@ print_group() {
   printf '  - %s\n' "$@"
 }
 
-# 인자: "라벨|함수" 목록. 질문은 "[번호/전체] <라벨>할까요?" 로 만든다.
+set_all_selected() {
+  local index
+  for ((index = 0; index < ${#is_selected[@]}; index++)); do
+    is_selected[index]=$1
+  done
+}
+
+# 대체 화면(vim·less 처럼 원래 화면을 가리는 화면)에 매번 처음부터 다시 그린다. 긴 줄이 접혀도 어긋나지 않는다.
+draw_checklist() {
+  local index mark
+  printf '\033[H\033[J'
+  printf '\033[1m실행할 항목을 고르세요\033[0m\n'
+  printf '↑↓ 이동   Space 선택/해제   a 전체 선택/해제   Enter 실행   q·ESC 종료\n\n'
+  for ((index = 0; index < ${#checklist_labels[@]}; index++)); do
+    mark="[ ]"
+    [ "${is_selected[index]}" = 1 ] && mark="[x]"
+    if [ "$index" -eq "$cursor_index" ]; then
+      printf '\033[7m> %s %2d. %s\033[0m\n' "$mark" $((index + 1)) "${checklist_labels[index]}"
+    else
+      printf '  %s %2d. %s\n' "$mark" $((index + 1)) "${checklist_labels[index]}"
+    fi
+  done
+}
+
+leave_checklist_screen() {
+  printf '\033[?25h\033[?1049l'
+  stty echo icanon < /dev/tty 2>/dev/null
+}
+
+# 인자: "라벨|함수" 목록. 처음엔 모두 선택돼 있다. 고른 결과는 is_selected 배열(1 = 선택)에 남는다.
+select_steps() {
+  local step key rest total=$#
+  checklist_labels=()
+  is_selected=()
+  cursor_index=0
+  for step in "$@"; do
+    checklist_labels+=("${step%%|*}")
+    is_selected+=(1)
+  done
+
+  # 고르는 중 Ctrl+C로 끝나도 원래 화면·커서·터미널 echo를 되돌린다(bash 3.2는 read -s 가 꺼 둔 echo를 되돌리지 않는다).
+  trap 'leave_checklist_screen; exit 130' INT
+  printf '\033[?1049h\033[?25l'
+  while true; do
+    draw_checklist
+    if ! IFS= read -rsn1 key < /dev/tty; then
+      leave_checklist_screen
+      print_error "터미널 입력을 읽을 수 없습니다."
+      exit 1
+    fi
+    # 방향키는 ESC [ A 처럼 3바이트로 온다. ESC만 누르면 1초 기다린 뒤 종료로 본다.
+    # bash 3.2 의 read -n 은 바이트 단위라, 한글 입력 상태의 ㅁ·ㅂ(3바이트)은 나머지 2바이트를 더 읽는다.
+    case "$key" in
+      $'\e')   IFS= read -rsn2 -t 1 rest < /dev/tty; key="$key$rest" ;;
+      $'\xe3') IFS= read -rsn2 rest < /dev/tty; key="$key$rest" ;;
+    esac
+    case "$key" in
+      $'\e[A'|$'\eOA') cursor_index=$(( (cursor_index + total - 1) % total )) ;;
+      $'\e[B'|$'\eOB') cursor_index=$(( (cursor_index + 1) % total )) ;;
+      " ")             is_selected[cursor_index]=$(( 1 - is_selected[cursor_index] )) ;;
+      a|ㅁ)
+        case " ${is_selected[*]} " in
+          *" 0 "*) set_all_selected 1 ;;
+          *)       set_all_selected 0 ;;
+        esac ;;
+      q|ㅂ|$'\e')      set_all_selected 0; break ;;
+      "")              break ;;
+    esac
+  done
+  leave_checklist_screen
+  trap - INT
+}
+
+# 인자: "라벨|함수" 목록. 먼저 실행할 항목을 모두 고르고, 고른 항목은 묻지 않고 차례로 실행한다.
 # 실패한 항목이 하나라도 있으면 1을 돌려준다.
 run_steps() {
-  local total=$# index=0 step label function_name
+  local index=0 run_number=0 selected_count=0 step label function_name
   local completed_labels=() skipped_labels=() failed_labels=()
 
-  # 질문 중 Ctrl+C로 끝나면 bash 3.2는 read -s 가 꺼 둔 터미널 echo를 되돌리지 않는다.
-  trap 'stty echo icanon < /dev/tty 2>/dev/null; echo; exit 130' INT
+  select_steps "$@"
+  for step in "${is_selected[@]}"; do
+    [ "$step" = 1 ] && selected_count=$((selected_count + 1))
+  done
+  if [ "$selected_count" -eq 0 ]; then
+    echo "고른 항목이 없어 아무것도 실행하지 않았습니다."
+    exit 0
+  fi
 
   for step in "$@"; do
-    index=$((index + 1))
     label="${step%%|*}"
     function_name="${step##*|}"
-
-    if ! ask "[$index/$total] ${label}할까요?"; then
-      echo "  → 건너뜀"
-      skipped_labels+=("$label")
-      continue
-    fi
-
-    if "$function_name"; then
-      printf '  \033[32m✓ %s 완료\033[0m\n' "$label"
-      completed_labels+=("$label")
+    if [ "${is_selected[index]}" = 1 ]; then
+      run_number=$((run_number + 1))
+      printf '\n\033[1m[%d/%d] %s\033[0m\n' "$run_number" "$selected_count" "$label"
+      if "$function_name"; then
+        printf '  \033[32m✓ %s 완료\033[0m\n' "$label"
+        completed_labels+=("$label")
+      else
+        print_error "$label 실패"
+        failed_labels+=("$label")
+      fi
     else
-      print_error "$label 실패"
-      failed_labels+=("$label")
+      skipped_labels+=("$label")
     fi
+    index=$((index + 1))
   done
 
   echo
@@ -256,7 +303,7 @@ apply_finder_group_by_date_added() {
   defaults write com.apple.finder FXPreferredGroupBy -string "Date Added"
 }
 
-# "라벨|함수". 질문은 "<라벨>할까요?" 로 만든다.
+# "라벨|함수". 목록에 보이는 순서대로 적용한다.
 steps=(
   "한영 전환 단축키(⇧Space) 적용|apply_input_source_hotkeys"
   "스크린샷 단축키(⌃⌥⇧V·C·X, ⇧⌘3 끔) 적용|apply_screenshot_hotkeys"
