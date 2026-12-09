@@ -143,15 +143,67 @@ register_default_package() {
   grep -qxF "$1" "$package_list" 2>/dev/null || echo "$1" >> "$package_list"
 }
 
+# 셸 시작 파일에 넣는 개발 도구 등록 코드. zsh·bash 공용이고, 설치돼 있는 도구만 불러온다.
+print_development_tools_block() {
+  cat <<'EOF'
+# >>> 개발 도구 등록 (install.sh) >>>
+# 설치돼 있는 도구만 불러온다. 없는 도구는 건너뛴다.
+if [ -x /opt/homebrew/bin/brew ]; then
+  eval "$(/opt/homebrew/bin/brew shellenv)"
+elif [ -x /usr/local/bin/brew ]; then
+  eval "$(/usr/local/bin/brew shellenv)"
+fi
+export PATH="$HOME/.local/bin:$PATH"                                            # uv
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"                                 # nvm, node, claude, codex
+[ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"               # nvm 자동 완성
+export SDKMAN_DIR="$HOME/.sdkman"
+[ -s "$SDKMAN_DIR/bin/sdkman-init.sh" ] && . "$SDKMAN_DIR/bin/sdkman-init.sh"   # sdk, java (맨 끝에 둔다)
+# <<< 개발 도구 등록 (install.sh) <<<
+EOF
+}
+
+print_bashrc_loader_block() {
+  cat <<'EOF'
+# >>> .bashrc 불러오기 (install.sh) >>>
+# 로그인 bash 는 .bashrc 를 읽지 않으므로 여기서 불러온다.
+[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+# <<< .bashrc 불러오기 (install.sh) <<<
+EOF
+}
+
+# 블록 첫 줄(시작 표시)이 파일에 없을 때만 파일 끝에 붙인다. 다시 실행해도 한 번만 들어간다.
+append_block_once() {
+  local file="$1" block="$2"
+  grep -qxF "${block%%$'\n'*}" "$file" 2>/dev/null && return 0
+  printf '\n%s\n' "$block" >> "$file"
+}
+
+# 셸 시작 파일 6개를 만들고(이미 있으면 내용은 그대로 둔다) 개발 도구 등록 코드를 넣는다.
+# 새 macOS에는 이 파일들이 하나도 없어서, 셸 시작 파일을 찾는 설치 스크립트(nvm 등)가 실패한다.
+#   zsh : 터미널을 열면 .zshrc 를 읽는다.
+#   bash: 로그인 셸은 .bash_profile → .bashrc, 그 밖에는 .bashrc 를 읽는다.
+#   .zshenv·.zprofile·.profile 은 만들기만 한다. .zshenv 는 모든 zsh 실행(스크립트 포함)마다 읽혀서
+#   nvm 같은 무거운 로드를 넣으면 전부 느려진다.
+# nvm·SDKMAN·uv 설치 스크립트는 셸 시작 파일을 건드리지 않게 실행하고, 등록은 여기서만 한다.
+prepare_shell_startup_files() {
+  local file
+  for file in .zshenv .zprofile .zshrc .bash_profile .bashrc .profile; do
+    [ -e "$HOME/$file" ] || touch "$HOME/$file" || return 1
+  done
+  append_block_once "$HOME/.zshrc" "$(print_development_tools_block)" || return 1
+  append_block_once "$HOME/.bashrc" "$(print_development_tools_block)" || return 1
+  append_block_once "$HOME/.bash_profile" "$(print_bashrc_loader_block)"
+}
+
 install_homebrew() {
+  prepare_shell_startup_files || return 1
   if command -v brew >/dev/null 2>&1; then
     echo "  이미 설치됨: $(brew --prefix)"
     return 0
   fi
   run_remote_script "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh" || return 1
-  load_homebrew_environment || return 1
-  local shellenv_line="eval \"\$($HOMEBREW_PREFIX/bin/brew shellenv)\""
-  grep -qxF "$shellenv_line" "$HOME/.zprofile" 2>/dev/null || echo "$shellenv_line" >> "$HOME/.zprofile"
+  load_homebrew_environment
 }
 
 install_git() {
@@ -168,12 +220,12 @@ install_nvm() {
     print_error "Xcode Command Line Tools가 없습니다. Homebrew를 설치하거나 xcode-select --install 후 다시 실행하세요."
     return 1
   fi
+  prepare_shell_startup_files || return 1
   local tag
   tag="$(find_latest_github_tag nvm-sh/nvm)" || return 1
   echo "  nvm $tag"
-  # 프로필 파일이 있어야 nvm 설치 스크립트가 거기에 로드 코드를 넣는다. 새 macOS에는 ~/.zshrc 가 없다.
-  touch "$HOME/.zshrc"
-  PROFILE="$HOME/.zshrc" run_remote_script "https://raw.githubusercontent.com/nvm-sh/nvm/$tag/install.sh" || return 1
+  # PROFILE=/dev/null: nvm 설치 스크립트가 셸 시작 파일을 건드리지 않는다(등록은 prepare_shell_startup_files 가 한다).
+  PROFILE=/dev/null run_remote_script "https://raw.githubusercontent.com/nvm-sh/nvm/$tag/install.sh" || return 1
   load_nvm
 }
 
@@ -212,18 +264,22 @@ install_github_cli() {
 }
 
 install_uv() {
-  run_remote_script "https://astral.sh/uv/install.sh" /bin/sh || return 1
+  prepare_shell_startup_files || return 1
+  # UV_NO_MODIFY_PATH=1: uv 설치 스크립트가 셸 시작 파일을 건드리지 않는다.
+  UV_NO_MODIFY_PATH=1 run_remote_script "https://astral.sh/uv/install.sh" /bin/sh || return 1
   export PATH="$HOME/.local/bin:$PATH"
   uv --version
 }
 
 install_sdkman() {
+  prepare_shell_startup_files || return 1
   # 설치 스크립트는 기존 설치가 있으면 실패로 끝난다.
   if [ -d "$HOME/.sdkman" ]; then
     echo "  이미 설치됨: $HOME/.sdkman"
     return 0
   fi
-  run_remote_script "https://get.sdkman.io" || return 1
+  # rcupdate=false: 셸 시작 파일을 고치는 부분이 빠진 설치 스크립트를 받는다.
+  run_remote_script "https://get.sdkman.io?rcupdate=false" || return 1
   load_sdkman
 }
 
