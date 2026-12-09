@@ -39,7 +39,8 @@ curl -fsSL https://raw.githubusercontent.com/shariest/install/main/settings.sh |
 | 9 | SDKMAN | 공식 설치 스크립트 |
 | 10 | JDK 최신 LTS | SDKMAN으로 Temurin 설치 |
 | 11 | Docker CLI + docker compose | 공식 바이너리 (엔진 없음) |
-| 12 | 덮개를 닫아도 잠들지 않게 | `pmset disablesleep` |
+| 12 | 전원 연결 중 잠자기 안 함, standby 끔, TCP 연결 유지 | `pmset` |
+| 13 | 덮개를 닫아도 잠들지 않게 | `pmset disablesleep` |
 
 - **1·3·8·9번:** 셸 설정 파일 6개(`~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.bash_profile`, `~/.bashrc`, `~/.profile`)를 만듭니다. 이미 있는 파일은 내용을 그대로 둡니다.
   - `~/.zshrc`·`~/.bashrc`에 개발 도구 등록 코드를 한 번만 넣습니다. 그래서 zsh·bash 어느 터미널에서도 `brew`·`nvm`·`node`·`claude`·`codex`·`uv`·`sdk`·`java`가 실행됩니다.
@@ -47,7 +48,11 @@ curl -fsSL https://raw.githubusercontent.com/shariest/install/main/settings.sh |
 - **5·6번:** `~/.nvm/default-packages`에 등록하므로, 나중에 nvm으로 Node를 올려도 같이 설치됩니다.
 - **10번:** 실행하는 시점의 최신 LTS 버전을 찾아서 설치합니다.
 - **11번:** CLI만 설치합니다. 컨테이너는 `docker context`로 원격 서버의 Docker에서 실행합니다.
-- **12번:** 전원 연결 여부와 상관없이 잠들지 않습니다. 배터리 상태로 덮어 가방에 넣어도 켜져 있습니다. 되돌리려면 `sudo pmset -a disablesleep 0`을 실행합니다.
+- **12번:** `sudo pmset -a standby 0`, `sudo pmset -a tcpkeepalive 1`, `sudo pmset -c sleep 0`을 실행합니다.
+  - 오래 잠들면 디스크로 내려가는 대기 모드를 끕니다.
+  - 잠든 동안에도 TCP 연결을 유지합니다.
+  - 전원 어댑터에 연결돼 있으면 스스로 잠들지 않습니다.
+- **13번:** 전원 연결 여부와 상관없이 잠들지 않습니다. 배터리 상태로 덮어 가방에 넣어도 켜져 있습니다. 되돌리려면 `sudo pmset -a disablesleep 0`을 실행합니다.
 - **설치 후 직접 할 일:** `gh auth login`, `claude`·`codex` 첫 실행 때 로그인, 새 터미널 열기
 
 ## settings.sh

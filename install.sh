@@ -338,6 +338,24 @@ install_docker_cli() {
   docker --version && docker compose version
 }
 
+# 이전 맥의 init 스크립트에 있던 전원 설정.
+#   standby 0      : 잠든 지 오래되면 메모리를 디스크에 쓰고 전원을 끄는 대기(standby) 모드를 끈다.
+#   tcpkeepalive 1 : 잠든 동안에도 TCP 연결을 유지한다. (pmset 설명서엔 없고 pmset -g 에만 보이는 설정)
+#   -c sleep 0     : 전원 어댑터에 연결돼 있으면 시스템이 스스로 잠들지 않는다. 배터리일 때는 그대로.
+configure_power_settings() {
+  echo "  설정 변경에 관리자 암호가 필요합니다."
+  sudo pmset -a standby 0 || return 1
+  sudo pmset -a tcpkeepalive 1 || return 1
+  sudo pmset -c sleep 0 || return 1
+  # 전원별 설정을 다시 읽어 확인한다. standby·tcpkeepalive 는 모든 전원, sleep 은 AC Power 에서.
+  pmset -g custom | awk '
+    /Power:$/                                 { section = $0; next }
+    $1 == "standby"      && $2 != 0           { is_failed = 1 }
+    $1 == "tcpkeepalive" && $2 != 1           { is_failed = 1 }
+    section == "AC Power:" && $1 == "sleep"   { has_no_sleep_on_ac = ($2 == 0) }
+    END { exit (is_failed || !has_no_sleep_on_ac) }'
+}
+
 # 덮개를 닫아도 시스템이 잠들지 않아 네트워크가 유지된다. 전원 종류를 가리지 않는 시스템 전체 설정이라
 # 배터리 상태로 덮어 가방에 넣어도 켜진 채로 있다. 되돌리기: sudo pmset -a disablesleep 0
 configure_keep_awake_on_lid_close() {
@@ -360,6 +378,7 @@ steps=(
   "SDKMAN (JDK 버전 관리) 설치|install_sdkman"
   "JDK 최신 LTS (Temurin, SDKMAN) 설치|install_lts_jdk"
   "Docker CLI + docker compose (최신, 엔진 제외) 설치|install_docker_cli"
+  "전원 연결 중 잠자기 안 함·standby 끔·TCP 연결 유지 설정|configure_power_settings"
   "덮개를 닫아도 잠들지 않게(인터넷 유지) 설정|configure_keep_awake_on_lid_close"
 )
 
