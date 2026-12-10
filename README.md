@@ -39,27 +39,40 @@ curl -fsSL https://raw.githubusercontent.com/shariest/install/main/settings.sh |
 | 4 | Node.js | `nvm install node` (최신 버전) |
 | 5 | Claude Code CLI | 공식 설치 스크립트 (Node 불필요) |
 | 6 | Codex CLI | 공식 설치 스크립트 (Node 불필요) |
-| 7 | GitHub CLI | 공식 `.pkg` |
-| 8 | uv | 공식 설치 스크립트 |
-| 9 | SDKMAN | 공식 설치 스크립트 |
-| 10 | JDK 최신 LTS | SDKMAN으로 Temurin 설치 |
-| 11 | Docker CLI + docker compose | 공식 바이너리 (엔진 없음) |
-| 12 | 전원 연결 중 잠자기 안 함, standby 끔, TCP 연결 유지 | `pmset` |
-| 13 | 덮개를 닫아도 잠들지 않게 | `pmset disablesleep` |
+| 7 | pnpm | 공식 설치 스크립트 (Node 불필요) |
+| 8 | TypeScript | pnpm 전역 설치 (Go로 만든 TypeScript 7 컴파일러) |
+| 9 | GitHub CLI | 공식 `.pkg` |
+| 10 | uv | 공식 설치 스크립트 |
+| 11 | Python | `uv python install` (최신 정식 버전 하나, `python3`) |
+| 12 | Rust | 공식 설치 스크립트 `rustup` (최신 안정판) |
+| 13 | Go | 공식 `.pkg` (최신) |
+| 14 | SDKMAN | 공식 설치 스크립트 |
+| 15 | JDK 최신 LTS | SDKMAN으로 Temurin 설치 |
+| 16 | Docker CLI + docker compose | 공식 바이너리 (엔진 없음) |
+| 17 | 전원 연결 중 잠자기 안 함, standby 끔, TCP 연결 유지 | `pmset` |
+| 18 | 덮개를 닫아도 잠들지 않게 | `pmset disablesleep` |
 
-- **1·3·5·6·8·9번:** 셸 설정 파일 6개(`~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.bash_profile`, `~/.bashrc`, `~/.profile`)를 만듭니다. 이미 있는 파일은 내용을 그대로 둡니다.
-  - `~/.zshrc`·`~/.bashrc`에 개발 도구 등록 코드를 한 번만 넣습니다. 그래서 zsh·bash 어느 터미널에서도 `brew`·`nvm`·`node`·`claude`·`codex`·`uv`·`sdk`·`java`가 실행됩니다.
-  - nvm·uv·SDKMAN·Claude Code·Codex 설치 스크립트는 셸 설정 파일을 건드리지 않게 실행합니다.
+- **1·3·5·6·7·10·12·13·14번:** 셸 설정 파일 6개(`~/.zshenv`, `~/.zprofile`, `~/.zshrc`, `~/.bash_profile`, `~/.bashrc`, `~/.profile`)를 만듭니다. 이미 있는 파일은 내용을 그대로 둡니다.
+  - `~/.zshrc`·`~/.bashrc`에 개발 도구 등록 코드를 한 번만 넣습니다. 그래서 zsh·bash 어느 터미널에서도 `brew`·`nvm`·`node`·`claude`·`codex`·`uv`·`python3`·`sdk`·`java`가 실행됩니다(`pnpm`·`tsc`·`cargo`·`go`는 아래 별도 블록과 Go 설치 파일이 등록).
+  - 7번(pnpm)·12번(Rust)·13번(Go)은 각자 등록 블록을 따로 한 번 붙입니다. 이미 개발 도구 등록 코드가 들어 있는 맥에도 추가됩니다.
+  - nvm·uv·SDKMAN·Claude Code·Codex·pnpm·rustup 설치 스크립트는 셸 설정 파일을 건드리지 않게 실행합니다.
 - **5·6번:** Node가 필요 없는 단독 실행 파일을 `~/.local/bin`에 설치합니다. Node 버전을 바꾸거나 지워도 그대로 동작하고, 스스로 업데이트합니다.
   - 예전 install.sh가 npm으로 설치한 claude·codex가 있으면, 설치된 모든 Node 버전에서 지우고 `~/.nvm/default-packages`에서도 뺍니다. 남겨 두면 nvm 경로가 PATH 앞에 있어서 예전 npm판이 먼저 실행됩니다.
-- **9번:** SDKMAN 설치 스크립트는 bash로 실행하면 Bash 4 이상을 요구합니다(macOS 기본 bash는 3.2). 그래서 macOS 기본 zsh로 실행합니다.
-- **10번:** 실행하는 시점의 최신 LTS 버전을 찾아서 설치합니다.
-- **11번:** CLI만 설치합니다. 컨테이너는 `docker context`로 원격 서버의 Docker에서 실행합니다.
-- **12번:** `sudo pmset -a standby 0`, `sudo pmset -a tcpkeepalive 1`, `sudo pmset -c sleep 0`을 실행합니다.
+- **7·8번:** pnpm은 Node가 필요 없는 단독 실행 파일입니다. TypeScript는 pnpm 전역 패키지로 nvm의 Node 버전 폴더가 아니라 `~/Library/pnpm`에 설치되므로, Node 버전을 바꾸거나 지워도 그대로 남습니다.
+  - `tsc`는 실행할 때 PATH에 있는 `node`로 시작만 하고, 컴파일은 Go로 만든 실행 파일이 합니다. 어느 Node 버전이든 하나는 있어야 합니다.
+- **11번:** 그때의 최신 정식 버전(알파·RC 제외) 하나를 uv로 설치하고, `python3` 명령 하나만 `~/.local/bin`에 둡니다. macOS 기본 `/usr/bin/python3`보다 먼저 실행됩니다.
+  - Python에는 LTS가 따로 없고, 마이너 버전마다 5년쯤 지원합니다.
+  - 새 정식 버전이 나온 뒤 다시 실행하면 `python3`를 새 버전으로 바꿉니다. 예전 버전은 그 버전으로 만든 가상 환경이 깨지지 않게 지우지 않습니다.
+- **12번:** `~/.cargo`·`~/.rustup`에 설치합니다. 이미 있으면 `rustup update`로 최신 안정판으로 올립니다. 컴파일할 때는 1번과 함께 설치되는 Xcode Command Line Tools의 링커를 씁니다.
+- **13번:** 설치하기 전에 이전 `/usr/local/go`를 지우고 새로 넣으므로, 다시 실행하면 최신 버전으로 바뀝니다. `go` 명령은 설치 파일이 `/etc/paths.d/go`로 PATH에 넣고, `go install`로 설치한 명령이 들어가는 `~/go/bin`은 Go 등록 블록이 넣습니다.
+- **14번:** SDKMAN 설치 스크립트는 bash로 실행하면 Bash 4 이상을 요구합니다(macOS 기본 bash는 3.2). 그래서 macOS 기본 zsh로 실행합니다.
+- **15번:** 실행하는 시점의 최신 LTS 버전을 찾아서 설치합니다.
+- **16번:** CLI만 설치합니다. 컨테이너는 `docker context`로 원격 서버의 Docker에서 실행합니다.
+- **17번:** `sudo pmset -a standby 0`, `sudo pmset -a tcpkeepalive 1`, `sudo pmset -c sleep 0`을 실행합니다.
   - 오래 잠들면 디스크로 내려가는 대기 모드를 끕니다.
   - 잠든 동안에도 TCP 연결을 유지합니다.
   - 전원 어댑터에 연결돼 있으면 스스로 잠들지 않습니다.
-- **13번:** 전원 연결 여부와 상관없이 잠들지 않습니다. 배터리 상태로 덮어 가방에 넣어도 켜져 있습니다. 되돌리려면 `sudo pmset -a disablesleep 0`을 실행합니다.
+- **18번:** 전원 연결 여부와 상관없이 잠들지 않습니다. 배터리 상태로 덮어 가방에 넣어도 켜져 있습니다. 되돌리려면 `sudo pmset -a disablesleep 0`을 실행합니다.
 - **설치 후 직접 할 일:** `gh auth login`, `claude`·`codex` 첫 실행 때 로그인, 새 터미널 열기
 
 ## settings.sh

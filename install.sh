@@ -148,10 +148,13 @@ require_command() {
 }
 
 # 받은 스크립트가 비어 있으면(다운로드 실패) 실행하지 않는다. curl | bash 는 이 실패를 삼킨다.
+# 인자: 주소, 실행할 셸(기본 /bin/bash), 그 뒤는 설치 스크립트에 넘길 인자.
 run_remote_script() {
   local url="$1" interpreter="${2:-/bin/bash}" script
+  shift
+  [ $# -gt 0 ] && shift
   script="$(curl -fsSL "$url")" || { print_error "다운로드 실패: $url"; return 1; }
-  "$interpreter" -c "$script"
+  "$interpreter" -c "$script" "$interpreter" "$@"
 }
 
 # 처음 sudo 가 필요할 때 한 번만 암호를 묻는다. sudo 인증은 5분이면 풀리므로 스크립트가 끝날 때까지 1분마다 연장한다.
@@ -189,6 +192,16 @@ load_nvm() {
   export NVM_DIR="$HOME/.nvm"
   [ -s "$NVM_DIR/nvm.sh" ] || return 1
   . "$NVM_DIR/nvm.sh"
+}
+
+load_pnpm() {
+  export PNPM_HOME="$HOME/Library/pnpm"
+  export PATH="$PNPM_HOME/bin:$PATH"
+}
+
+load_rust() {
+  [ -s "$HOME/.cargo/env" ] || return 1
+  . "$HOME/.cargo/env"
 }
 
 load_sdkman() {
@@ -231,6 +244,34 @@ export NVM_DIR="$HOME/.nvm"
 export SDKMAN_DIR="$HOME/.sdkman"
 [ -s "$SDKMAN_DIR/bin/sdkman-init.sh" ] && . "$SDKMAN_DIR/bin/sdkman-init.sh"   # sdk, java (맨 끝에 둔다)
 # <<< 개발 도구 등록 (install.sh) <<<
+EOF
+}
+
+# pnpm·Rust 는 개발 도구 등록 블록보다 나중에 추가돼서 도구마다 따로 붙인다(이미 등록 블록이 있는 맥에도 들어가도록).
+# 등록 블록 뒤에 오므로 pnpm 전역 명령(pnpm, tsc)이 nvm 의 Node 버전 폴더보다 PATH 앞에 온다.
+print_pnpm_block() {
+  cat <<'EOF'
+# >>> pnpm 등록 (install.sh) >>>
+export PNPM_HOME="$HOME/Library/pnpm"
+export PATH="$PNPM_HOME/bin:$PATH"                                              # pnpm, pnpm 전역 명령(tsc)
+# <<< pnpm 등록 (install.sh) <<<
+EOF
+}
+
+print_rust_block() {
+  cat <<'EOF'
+# >>> Rust 등록 (install.sh) >>>
+[ -s "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"                               # rustup, cargo, rustc
+# <<< Rust 등록 (install.sh) <<<
+EOF
+}
+
+# go 명령 자체는 Go 설치 파일이 /etc/paths.d/go 로 PATH 에 넣는다. 여기서는 go install 로 설치한 명령 폴더만 넣는다.
+print_go_block() {
+  cat <<'EOF'
+# >>> Go 등록 (install.sh) >>>
+export PATH="$PATH:$HOME/go/bin"                                                # go install 로 설치한 명령
+# <<< Go 등록 (install.sh) <<<
 EOF
 }
 
@@ -331,6 +372,28 @@ install_codex() {
   codex --version
 }
 
+# pnpm 은 Node 를 품은 단독 실행 파일이라 Node 없이 돌고, ~/Library/pnpm 에 설치된다.
+# PNPM_NO_MODIFY_PATH=1: 설치 스크립트가 셸 시작 파일을 건드리지 않는다(등록은 print_pnpm_block).
+install_pnpm() {
+  prepare_shell_startup_files || return 1
+  append_block_once "$HOME/.zshrc" "$(print_pnpm_block)" || return 1
+  append_block_once "$HOME/.bashrc" "$(print_pnpm_block)" || return 1
+  load_pnpm
+  PNPM_NO_MODIFY_PATH=1 run_remote_script "https://get.pnpm.io/install.sh" /bin/sh || return 1
+  hash -r
+  pnpm --version
+}
+
+# TypeScript 는 pnpm 전역 패키지로 넣는다. nvm 의 Node 버전 폴더가 아니라 ~/Library/pnpm 에 들어가서
+# Node 버전을 바꾸거나 지워도 남아 있다. tsc 는 실행할 때 PATH 의 node 를 쓰므로 어느 Node 버전이든 하나는 있어야 한다.
+install_typescript() {
+  require_command pnpm "pnpm을 먼저 설치하세요." || return 1
+  require_command node "Node.js를 먼저 설치하세요. tsc 는 실행할 때 node 가 필요합니다." || return 1
+  pnpm add -g typescript || return 1
+  hash -r
+  tsc --version
+}
+
 install_github_cli() {
   local tag package_file
   tag="$(find_latest_github_tag cli/cli)" || return 1
@@ -350,6 +413,69 @@ install_uv() {
   UV_NO_MODIFY_PATH=1 run_remote_script "https://astral.sh/uv/install.sh" /bin/sh || return 1
   export PATH="$HOME/.local/bin:$PATH"
   uv --version
+}
+
+# uv 로 그때의 최신 정식 CPython(알파·RC 제외) 하나를 설치하고, python3 명령 하나만 ~/.local/bin 에 둔다
+# (PATH 에서 macOS 기본 /usr/bin/python3 보다 앞). Python 은 LTS 가 따로 없고 마이너 버전마다 5년쯤 지원한다.
+# 다시 돌리면 새 정식 버전으로 python3 를 바꾼다. 예전 버전은 지우지 않는다(그 버전으로 만든 가상 환경이 깨지지 않게).
+install_python() {
+  require_command uv "uv를 먼저 설치하세요." || return 1
+  local latest_version
+  latest_version="$(uv python list --only-downloads \
+    | sed -nE 's/^cpython-([0-9]+\.[0-9]+)\.[0-9]+-macos-[^ ]*-none .*/\1/p' | sort -V | tail -1)"
+  if [ -z "$latest_version" ]; then
+    print_error "최신 Python 버전을 알아내지 못했습니다."
+    return 1
+  fi
+  echo "  최신 정식 버전: Python $latest_version"
+  # --default 는 python·python3·python3.N 을 만든다. 미리보기 기능이라 경고를 끄는 옵션을 같이 준다.
+  uv python install --default --upgrade --preview-features python-install-default "$latest_version" || return 1
+  rm -f "$HOME/.local/bin/python" "$HOME/.local/bin/python$latest_version"
+  hash -r
+  python3 --version
+}
+
+# rustup(공식 설치 스크립트)으로 최신 안정판 Rust 를 ~/.cargo·~/.rustup 에 설치한다. 이미 있으면 rustup update 로 올린다.
+# -y: 묻지 않는다. --no-modify-path: 셸 시작 파일을 건드리지 않는다(등록은 print_rust_block).
+# 컴파일할 때 링커로 Xcode Command Line Tools 의 cc 를 쓴다(1번 Homebrew 가 함께 설치).
+install_rust() {
+  prepare_shell_startup_files || return 1
+  append_block_once "$HOME/.zshrc" "$(print_rust_block)" || return 1
+  append_block_once "$HOME/.bashrc" "$(print_rust_block)" || return 1
+  if command -v rustup >/dev/null 2>&1; then
+    rustup update || return 1
+  else
+    run_remote_script "https://sh.rustup.rs" /bin/sh -y --no-modify-path || return 1
+    load_rust || return 1
+  fi
+  rustc --version && cargo --version
+}
+
+# Go 공식 macOS 설치 파일(.pkg, Apple 공증). 설치 전에 이전 /usr/local/go 를 지우고 새로 넣으므로 다시 돌리면 최신으로 바뀐다.
+# /etc/paths.d/go 로 /usr/local/go/bin 이 PATH 에 들어가서 새 터미널부터 셸 설정 없이 go 가 잡힌다.
+install_go() {
+  local version architecture package_file
+  version="$(curl -fsSL 'https://go.dev/VERSION?m=text' | head -1)"
+  case "$version" in
+    go1.*) ;;
+    *) print_error "Go 최신 버전을 알아내지 못했습니다."; return 1 ;;
+  esac
+  case "$(uname -m)" in
+    arm64) architecture=arm64 ;;
+    *)     architecture=amd64 ;;
+  esac
+  prepare_shell_startup_files || return 1
+  append_block_once "$HOME/.zshrc" "$(print_go_block)" || return 1
+  append_block_once "$HOME/.bashrc" "$(print_go_block)" || return 1
+  package_file="$(mktemp -d)/go.pkg"
+  echo "  $version 내려받는 중"
+  curl -fsSL -o "$package_file" "https://go.dev/dl/$version.darwin-$architecture.pkg" || return 1
+  ensure_admin_password || return 1
+  sudo installer -pkg "$package_file" -target / || return 1
+  rm -f "$package_file"
+  export PATH="/usr/local/go/bin:$PATH"
+  hash -r
+  go version
 }
 
 install_sdkman() {
@@ -448,7 +574,6 @@ configure_keep_awake_on_lid_close() {
 }
 
 # "라벨|함수". 목록에 보이는 순서대로 실행한다.
-# SDKMAN은 ~/.zshrc 맨 끝에 있어야 해서 셸 설정을 건드리는 항목 중 마지막에 둔다.
 steps=(
   "Homebrew (Xcode Command Line Tools 포함) 설치|install_homebrew"
   "git (Homebrew 최신) 설치|install_git"
@@ -456,8 +581,13 @@ steps=(
   "Node.js (최신) 설치|install_node"
   "Claude Code CLI (공식 설치, Node 불필요) 설치|install_claude_code"
   "Codex CLI (공식 설치, Node 불필요) 설치|install_codex"
+  "pnpm (공식 설치, Node 불필요) 설치|install_pnpm"
+  "TypeScript (pnpm 전역, Node 버전 무관) 설치|install_typescript"
   "GitHub CLI (공식 pkg) 설치|install_github_cli"
-  "uv (Python) 설치|install_uv"
+  "uv (Python 패키지·프로젝트 관리) 설치|install_uv"
+  "Python 최신 정식 버전 (uv, python3) 설치|install_python"
+  "Rust (rustup, 최신 안정판) 설치|install_rust"
+  "Go (공식 pkg, 최신) 설치|install_go"
   "SDKMAN (JDK 버전 관리) 설치|install_sdkman"
   "JDK 최신 LTS (Temurin, SDKMAN) 설치|install_lts_jdk"
   "Docker CLI + docker compose (최신, 엔진 제외) 설치|install_docker_cli"
@@ -468,6 +598,8 @@ steps=(
 main() {
   load_homebrew_environment
   load_nvm
+  load_pnpm
+  load_rust
   load_sdkman
 
   run_steps "${steps[@]}"
