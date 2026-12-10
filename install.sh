@@ -151,7 +151,7 @@ require_command() {
 run_remote_script() {
   local url="$1" interpreter="${2:-/bin/bash}" script
   script="$(curl -fsSL "$url")" || { print_error "다운로드 실패: $url"; return 1; }
-  "$interpreter" -c "$script" < /dev/tty
+  "$interpreter" -c "$script"
 }
 
 # 처음 sudo 가 필요할 때 한 번만 암호를 묻는다. sudo 인증은 5분이면 풀리므로 스크립트가 끝날 때까지 1분마다 연장한다.
@@ -197,11 +197,21 @@ load_sdkman() {
   . "$SDKMAN_DIR/bin/sdkman-init.sh"
 }
 
-# nvm은 전역 npm 패키지를 Node 버전별로 따로 둔다. 여기 등록해 두면 nvm install 로 새 Node를 받을 때 같이 설치된다.
-register_default_package() {
-  local package_list="$NVM_DIR/default-packages"
-  [ -d "$NVM_DIR" ] || return 0
-  grep -qxF "$1" "$package_list" 2>/dev/null || echo "$1" >> "$package_list"
+# 예전 install.sh 는 claude·codex 를 npm 으로 설치했다. nvm 은 전역 npm 패키지를 Node 버전 폴더에 두므로
+# Node 를 바꾸면 사라지고, 남겨 두면 셸 시작 때 nvm 경로가 ~/.local/bin 보다 앞서 옛 npm 판이 먼저 실행된다.
+# 그래서 설치된 모든 Node 버전에서 지우고, 새 Node 에 다시 깔리지 않게 default-packages 에서도 뺀다.
+remove_npm_global_package() {
+  local package="$1" node_bin_directory package_list="$NVM_DIR/default-packages"
+  for node_bin_directory in "$NVM_DIR"/versions/node/*/bin; do
+    [ -d "${node_bin_directory%/bin}/lib/node_modules/$package" ] || continue
+    echo "  예전 npm 설치 제거: $package (${node_bin_directory%/bin})"
+    # 그 버전의 npm·node 로 실행해야 그 버전 폴더에서 지운다.
+    PATH="$node_bin_directory:$PATH" npm uninstall -g "$package" || return 1
+  done
+  if grep -qxF "$package" "$package_list" 2>/dev/null; then
+    grep -vxF "$package" "$package_list" > "$package_list.tmp"
+    mv "$package_list.tmp" "$package_list"
+  fi
 }
 
 # 셸 시작 파일에 넣는 개발 도구 등록 코드. zsh·bash 공용이고, 설치돼 있는 도구만 불러온다.
@@ -214,9 +224,9 @@ if [ -x /opt/homebrew/bin/brew ]; then
 elif [ -x /usr/local/bin/brew ]; then
   eval "$(/usr/local/bin/brew shellenv)"
 fi
-export PATH="$HOME/.local/bin:$PATH"                                            # uv
+export PATH="$HOME/.local/bin:$PATH"                                            # uv, claude, codex
 export NVM_DIR="$HOME/.nvm"
-[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"                                 # nvm, node, claude, codex
+[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"                                 # nvm, node
 [ -s "$NVM_DIR/bash_completion" ] && . "$NVM_DIR/bash_completion"               # nvm 자동 완성
 export SDKMAN_DIR="$HOME/.sdkman"
 [ -s "$SDKMAN_DIR/bin/sdkman-init.sh" ] && . "$SDKMAN_DIR/bin/sdkman-init.sh"   # sdk, java (맨 끝에 둔다)
@@ -298,18 +308,26 @@ install_node() {
   nvm alias default node
 }
 
+# claude·codex 는 공식 설치 스크립트로 단독 실행 파일을 ~/.local/bin 에 넣는다. Node 가 필요 없어서
+# Node 버전을 바꾸거나 지워도 그대로 돌고, 둘 다 스스로 업데이트한다.
+# 설치 스크립트는 ~/.local/bin 이 PATH 에 없으면 셸 시작 파일에 PATH 를 덧붙이므로, 먼저 PATH 에 넣어 둔다
+# (셸 시작 파일 등록은 prepare_shell_startup_files 가 한다).
 install_claude_code() {
-  require_command npm "Node.js를 먼저 설치하세요." || return 1
-  npm install -g @anthropic-ai/claude-code || return 1
-  register_default_package @anthropic-ai/claude-code
+  prepare_shell_startup_files || return 1
+  remove_npm_global_package @anthropic-ai/claude-code || return 1
+  export PATH="$HOME/.local/bin:$PATH"
+  run_remote_script "https://claude.ai/install.sh" || return 1
+  hash -r
   claude --version
 }
 
 install_codex() {
-  require_command npm "Node.js를 먼저 설치하세요." || return 1
-  npm install -g @openai/codex || return 1
-  register_default_package @openai/codex
-  # npm은 플랫폼 바이너리(optional 의존성) 설치 실패를 조용히 넘긴다. 실제로 실행되는지 확인한다.
+  prepare_shell_startup_files || return 1
+  remove_npm_global_package @openai/codex || return 1
+  export PATH="$HOME/.local/bin:$PATH"
+  # CODEX_NON_INTERACTIVE=1: 설치 끝에 "Start Codex now?" 를 묻지 않는다.
+  CODEX_NON_INTERACTIVE=1 run_remote_script "https://chatgpt.com/codex/install.sh" /bin/sh || return 1
+  hash -r
   codex --version
 }
 
@@ -436,8 +454,8 @@ steps=(
   "git (Homebrew 최신) 설치|install_git"
   "nvm (최신) 설치|install_nvm"
   "Node.js (최신) 설치|install_node"
-  "Claude Code CLI (npm) 설치|install_claude_code"
-  "Codex CLI (npm) 설치|install_codex"
+  "Claude Code CLI (공식 설치, Node 불필요) 설치|install_claude_code"
+  "Codex CLI (공식 설치, Node 불필요) 설치|install_codex"
   "GitHub CLI (공식 pkg) 설치|install_github_cli"
   "uv (Python) 설치|install_uv"
   "SDKMAN (JDK 버전 관리) 설치|install_sdkman"
@@ -471,4 +489,8 @@ EOF
 # curl ... | bash 로 실행하면 스크립트가 표준입력으로 들어온다.
 # 끝까지 받은 뒤에만 실행되도록 마지막 줄에서 main 을 부르고, 중간에 표준입력을 읽는 프로그램
 # (예: 이미 JDK가 있을 때 sdk install 의 질문)이 스크립트 내용 대신 터미널을 읽도록 표준입력을 터미널로 바꾼다.
-main "$@" < /dev/tty
+# /dev/tty 가 아니라 실제 터미널 장치(예: /dev/ttys003)를 준다. macOS 의 /dev/tty 는 kqueue 로 감시할 수 없어서
+# 입력을 그렇게 기다리는 프로그램(claude install)이 EINVAL 로 죽는다.
+terminal_device="/dev/$(ps -p $$ -o tty= | awk '{ print $1 }')"
+[ -c "$terminal_device" ] || terminal_device=/dev/tty
+main "$@" < "$terminal_device"
